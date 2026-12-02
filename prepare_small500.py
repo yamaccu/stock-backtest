@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 import pandas as pd
 
-URL = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xls"
+URL = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xlsx"
 SNAPSHOT = Path("tickers_small500.csv")
 TARGET = Path("tickers.csv")
 OLD = Path("tickers_topix500.csv")
@@ -18,7 +18,7 @@ def main():
     req = Request(URL, headers={"User-Agent":"Mozilla/5.0"})
     with urlopen(req, timeout=60) as response:
         raw = response.read()
-    d = pd.read_excel(BytesIO(raw), engine="xlrd", dtype=str)
+    d = pd.read_excel(BytesIO(raw), engine="openpyxl", dtype=str)
     d.columns = d.columns.astype(str).str.strip()
     if not {"コード","規模区分"}.issubset(d.columns):
         raise ValueError(f"Unexpected JPX columns: {list(d.columns)}")
