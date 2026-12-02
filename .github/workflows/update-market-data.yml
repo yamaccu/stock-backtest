@@ -45,14 +45,16 @@ jobs:
           fi
 
       - name: 市場データを取得する
+        id: market_data
         run: python fetch_data.py
 
       - name: CSVの変更をGitHubへ保存する
+        if: ${{ !cancelled() && (steps.market_data.outcome == 'success' || steps.market_data.outcome == 'failure') }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add -A data/
+          git add -- data/*.csv
 
           if git diff --cached --quiet; then
             echo "CSVに変更はありません"
