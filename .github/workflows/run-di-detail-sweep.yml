@@ -1,0 +1,34 @@
+name: Run DI detail sweep
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cross-trade-backtest
+  cancel-in-progress: false
+
+jobs:
+  di-detail-sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install pandas numpy
+      - name: Compare 280 DI and ADX combinations
+        run: python di_detail_sweep.py
+      - name: Save results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/di_detail_sweep.csv results/di_detail_sweep_yearly.csv
+          if ! git diff --cached --quiet; then
+            git commit -m "Update DI detail sweep results"
+            git push
+          fi
