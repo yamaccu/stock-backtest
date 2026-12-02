@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 import re
@@ -13,7 +13,7 @@ JST = "Asia/Tokyo"
 RSI_PERIOD = 14
 DI_PERIOD = 14
 ADX_PERIOD = 9
-MA_PERIODS = (5, 25, 75)
+MA_PERIODS = (5, 25)
 
 FIXED_ASSETS = {
     "nikkei225": {
@@ -242,7 +242,7 @@ def calculate_directional_indicators(
     )
 
 def add_technical_indicators(data: pd.DataFrame) -> pd.DataFrame:
-    """RSI14、MA5/25/75、DMI(DI14・ADX9)を計算して追加する。"""
+    """RSI14、MA5/25、DMI(DI14・ADX9)を計算して追加する。"""
 
     result = data.copy()
     close = result["Close"]
@@ -302,13 +302,13 @@ def save_daily_data(
     file_name: str,
     ticker: str,
 ) -> None:
-    """直近1年の日足をCSVへ保存する。"""
+    """直近5年の日足をCSVへ保存する。"""
 
     print(f"{ticker}の日足を取得します")
 
     data = download_data(
         ticker=ticker,
-        period="2y",
+        period="5y",
         interval="1d",
     )
 
@@ -336,100 +336,6 @@ def save_daily_data(
         f"({output_path})"
     )
 
-
-def convert_index_to_jst(
-    data: pd.DataFrame,
-    source_timezone: str,
-) -> pd.DataFrame:
-    """時刻インデックスを日本時間に変換する。"""
-
-    result = data.copy()
-    index = pd.DatetimeIndex(
-        pd.to_datetime(result.index)
-    )
-
-    if index.tz is None:
-        # 通常、yfinanceの日中足はタイムゾーン付きだが、
-        # 付いていない場合は市場のタイムゾーンとして扱う
-        index = index.tz_localize(
-            source_timezone,
-            ambiguous="infer",
-            nonexistent="shift_forward",
-        )
-
-    result.index = index.tz_convert(JST)
-
-    return result
-
-
-def remove_incomplete_hour(
-    data: pd.DataFrame,
-) -> pd.DataFrame:
-    """まだ確定していない最新の1時間足を除外する。"""
-
-    now_jst = pd.Timestamp.now(tz=JST)
-
-    completed = (
-        data.index + pd.Timedelta(hours=1)
-        <= now_jst
-    )
-
-    return data.loc[completed].copy()
-
-
-def save_hourly_data(
-    file_name: str,
-    ticker: str,
-    source_timezone: str,
-) -> None:
-    """直近約60日の1時間足をCSVへ保存する。"""
-
-    print(f"{ticker}の1時間足を取得します")
-
-    # yfinanceの日中足は直近60日までなので、
-    # 境界エラーを避けるため59日前から取得する
-    end = datetime.now(timezone.utc)
-    start = end - timedelta(days=59)
-
-    data = download_data(
-        ticker=ticker,
-        start=start,
-        end=end,
-        interval="1h",
-    )
-
-    data = convert_index_to_jst(
-        data,
-        source_timezone=source_timezone,
-    )
-
-    data = remove_incomplete_hour(data)
-    data = select_price_columns(data)
-    data = add_technical_indicators(data)
-
-    data.index.name = "Datetime"
-    output = data.reset_index()
-
-    # ISO形式の日本時間として保存
-    output["Datetime"] = (
-        pd.to_datetime(output["Datetime"], utc=True)
-        .dt.tz_convert(JST)
-        .dt.strftime("%Y-%m-%dT%H:%M:%S%z")
-    )
-
-    output_path = OUTPUT_DIR / f"{file_name}_1h.csv"
-
-    output.to_csv(
-        output_path,
-        index=False,
-        encoding="utf-8",
-        float_format="%.1f",
-    )
-
-    print(
-        f"{ticker} 1時間足: {len(output)}行を保存しました "
-        f"({output_path})"
-    )
 
 
 def main() -> None:
@@ -463,11 +369,6 @@ def main() -> None:
                 ticker=ticker,
             )
 
-            save_hourly_data(
-                file_name=file_name,
-                ticker=ticker,
-                source_timezone=config["source_timezone"],
-            )
 
         except Exception as exc:
             message = f"{ticker}: {exc}"
