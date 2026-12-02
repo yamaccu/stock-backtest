@@ -144,8 +144,15 @@ def select_price_columns(data: pd.DataFrame) -> pd.DataFrame:
     if missing:
         raise ValueError(f"必要な価格列がありません: {sorted(missing)}")
     result = data[PRICE_COLUMNS].copy()
-    if result.empty or result.isna().any().any() or result.index.has_duplicates:
-        raise ValueError("空データ・欠損値・重複日付があるため保存しません")
+    if result.empty:
+        raise ValueError("空データのため保存しません")
+    missing_counts = result.isna().sum()
+    if missing_counts.any() or result.index.has_duplicates:
+        details = missing_counts[missing_counts > 0].to_dict()
+        duplicate_count = int(result.index.duplicated().sum())
+        raise ValueError(
+            f"欠損値={details}, 重複日付数={duplicate_count} のため保存しません"
+        )
     return result
 
 
@@ -240,8 +247,12 @@ def main() -> None:
 
         except Exception as exc:
             message = f"{ticker}: {exc}"
-            errors.append(message)
-            print(f"エラー: {message}")
+            # 固定資産は既存CSVがあれば保持し、登録銘柄の取得を優先する。
+            if file_name in FIXED_ASSETS and (OUTPUT_DIR / f"{file_name}.csv").exists():
+                print(f"::warning::{message}（既存CSVを保持・更新なし）")
+            else:
+                errors.append(message)
+                print(f"エラー: {message}")
 
     if errors:
         raise RuntimeError(
@@ -249,7 +260,7 @@ def main() -> None:
             + "\n".join(errors)
         )
 
-    print("すべての市場データを正常に保存しました")
+    print("登録銘柄の市場データを正常に保存しました（固定資産の警告はログを確認）")
 
 
 if __name__ == "__main__":
