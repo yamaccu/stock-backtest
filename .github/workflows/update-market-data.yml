@@ -31,7 +31,7 @@ jobs:
       - name: 必要なライブラリをインストールする
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt "xlrd>=2.0.1"
+          pip install -r requirements.txt "openpyxl>=3.1.5"
 
       - name: Small500銘柄一覧を初回のみ準備する
         run: |
