@@ -10,10 +10,6 @@ import yfinance as yf
 OUTPUT_DIR = Path("data")
 TICKERS_FILE = Path("tickers.csv")
 JST = "Asia/Tokyo"
-RSI_PERIOD = 14
-DI_PERIOD = 14
-ADX_PERIOD = 9
-MA_PERIODS = (5, 25)
 
 FIXED_ASSETS = {
     "nikkei225": {
@@ -106,18 +102,6 @@ def load_stocks() -> dict[str, dict[str, str]]:
     return assets
 
 
-def clear_old_csvs() -> None:
-    """新しいデータ取得前にdata配下の既存CSVをすべて削除する。"""
-
-    deleted = 0
-
-    for csv_path in OUTPUT_DIR.glob("*.csv"):
-        csv_path.unlink()
-        deleted += 1
-
-    print(f"既存CSVを{deleted}件削除しました")
-
-
 def download_data(
     ticker: str,
     interval: str,
@@ -154,15 +138,15 @@ def download_data(
 
 
 def select_price_columns(data: pd.DataFrame) -> pd.DataFrame:
-    """存在する価格列だけを取り出す。"""
+    """OHLCVの全列が揃ったデータだけを保存する。"""
 
-    columns = [
-        column
-        for column in PRICE_COLUMNS
-        if column in data.columns
-    ]
-
-    return data[columns].copy()
+    missing = set(PRICE_COLUMNS) - set(data.columns)
+    if missing:
+        raise ValueError(f"必要な価格列がありません: {sorted(missing)}")
+    result = data[PRICE_COLUMNS].copy()
+    if result.empty or result.isna().any().any() or result.index.has_duplicates:
+        raise ValueError("空データ・欠損値・重複日付があるため保存しません")
+    return result
 
 
 def round_half_up_1(value: float) -> float:
@@ -177,125 +161,6 @@ def round_half_up_1(value: float) -> float:
             rounding=ROUND_HALF_UP,
         )
     )
-
-
-def calculate_directional_indicators(
-    data: pd.DataFrame, period: int = DI_PERIOD
-) -> pd.DataFrame:
-    """楽天証券iSPEEDの初期設定（DI14、ADX9）で方向性指数を計算する。
-
-    DI = 100 * 直近14本の±DM合計 / 直近14本のTR合計
-    ADX = 直近9本のDXの単純平均
-    """
-    high = data["High"]
-    low = data["Low"]
-    close = data["Close"]
-
-    up_move = high.diff()
-    down_move = -low.diff()
-    plus_dm = up_move.where(
-        (up_move > down_move) & (up_move > 0), 0.0
-    )
-    minus_dm = down_move.where(
-        (down_move > up_move) & (down_move > 0), 0.0
-    )
-
-    true_range = pd.concat(
-        [
-            high - low,
-            (high - close.shift(1)).abs(),
-            (low - close.shift(1)).abs(),
-        ],
-        axis=1,
-    ).max(axis=1)
-
-    # 前足が必要なため、最初の行を14本の計算対象に含めない
-    if not data.empty:
-        plus_dm.iloc[0] = float("nan")
-        minus_dm.iloc[0] = float("nan")
-        true_range.iloc[0] = float("nan")
-
-    tr_sum = true_range.rolling(window=period, min_periods=period).sum()
-    plus_dm_sum = plus_dm.rolling(window=period, min_periods=period).sum()
-    minus_dm_sum = minus_dm.rolling(window=period, min_periods=period).sum()
-
-    # 楽天証券方式: Wilder平滑化ではなく、直近期間の合計からDIを算出
-    valid_tr = tr_sum.replace(0.0, float("nan"))
-    plus_di = 100 * plus_dm_sum / valid_tr
-    minus_di = 100 * minus_dm_sum / valid_tr
-
-    di_sum = (plus_di + minus_di).replace(0.0, float("nan"))
-    dx = 100 * (plus_di - minus_di).abs() / di_sum
-    # 値動きはあっても方向性がない場合はDX=0
-    dx = dx.mask((plus_di == 0) & (minus_di == 0), 0.0)
-    adx = dx.rolling(window=ADX_PERIOD, min_periods=ADX_PERIOD).mean()
-
-    return pd.DataFrame(
-        {
-            # 既存のチャート側との互換性のため、列名「ADX14」は維持。
-            # 値はiSPEED初期設定のADX9（DI14）であり、14期間ADXではない。
-            f"ADX{DI_PERIOD}": adx,
-            f"+DI{period}": plus_di,
-            f"-DI{period}": minus_di,
-        },
-        index=data.index,
-    )
-
-def add_technical_indicators(data: pd.DataFrame) -> pd.DataFrame:
-    """RSI14、MA5/25、DMI(DI14・ADX9)を計算して追加する。"""
-
-    result = data.copy()
-    close = result["Close"]
-
-    # Wilder方式のRSI（14期間）
-    delta = close.diff()
-    gain = delta.clip(lower=0)
-    loss = -delta.clip(upper=0)
-
-    avg_gain = gain.ewm(
-        alpha=1 / RSI_PERIOD,
-        adjust=False,
-        min_periods=RSI_PERIOD,
-    ).mean()
-    avg_loss = loss.ewm(
-        alpha=1 / RSI_PERIOD,
-        adjust=False,
-        min_periods=RSI_PERIOD,
-    ).mean()
-
-    rs = avg_gain / avg_loss
-    rsi = 100 - (100 / (1 + rs))
-
-    # 値動きがない場合などのゼロ除算を明示的に処理
-    rsi = rsi.mask(
-        (avg_gain == 0) & (avg_loss == 0),
-        50.0,
-    )
-    rsi = rsi.mask(
-        (avg_gain > 0) & (avg_loss == 0),
-        100.0,
-    )
-    rsi = rsi.mask(
-        (avg_gain == 0) & (avg_loss > 0),
-        0.0,
-    )
-
-    result[f"RSI{RSI_PERIOD}"] = rsi
-
-    for period in MA_PERIODS:
-        result[f"MA{period}"] = close.rolling(
-            window=period,
-            min_periods=period,
-        ).mean()
-
-    directional = calculate_directional_indicators(result)
-    result[directional.columns] = directional
-
-    # CSVへ出力する全数値列を小数点第1位に四捨五入する
-    for column in result.columns:
-        result[column] = result[column].map(round_half_up_1)
-
-    return result
 
 
 def save_daily_data(
@@ -313,7 +178,9 @@ def save_daily_data(
     )
 
     data = select_price_columns(data)
-    data = add_technical_indicators(data)
+    # 既存バックテストとの価格精度の互換性を保つ。
+    for column in PRICE_COLUMNS:
+        data[column] = data[column].map(round_half_up_1)
     data.index.name = "Date"
 
     output = data.reset_index()
@@ -324,12 +191,15 @@ def save_daily_data(
 
     output_path = OUTPUT_DIR / f"{file_name}.csv"
 
+    # 書き込みに失敗しても元のCSVを壊さないよう、一時ファイルを経由。
+    temporary_path = output_path.with_suffix(".csv.tmp")
     output.to_csv(
-        output_path,
+        temporary_path,
         index=False,
         encoding="utf-8",
         float_format="%.1f",
     )
+    temporary_path.replace(output_path)
 
     print(
         f"{ticker} 日足: {len(output)}行を保存しました "
@@ -344,7 +214,7 @@ def main() -> None:
         exist_ok=True,
     )
 
-    # 設定ミスで既存データを消さないよう、先に設定ファイルを検証する
+    # 既存CSVは削除せず、取得に成功した対象銘柄だけを更新する。
     stocks = load_stocks()
 
     assets = {
@@ -355,8 +225,6 @@ def main() -> None:
     print(
         f"固定{len(FIXED_ASSETS)}資産 + 登録銘柄{len(stocks)}件を取得します"
     )
-
-    clear_old_csvs()
 
     errors: list[str] = []
 
