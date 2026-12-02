@@ -1,0 +1,34 @@
+name: Run DI sweep
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cross-trade-backtest
+  cancel-in-progress: false
+
+jobs:
+  di-sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install pandas numpy
+      - name: Compare 48 DI combinations
+        run: python di_sweep.py
+      - name: Save results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/di_sweep.csv results/di_sweep_yearly.csv
+          if ! git diff --cached --quiet; then
+            git commit -m "Update DI sweep results"
+            git push
+          fi
