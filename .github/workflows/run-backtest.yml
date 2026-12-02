@@ -1,0 +1,34 @@
+name: Run cross-trade backtest
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cross-trade-backtest
+  cancel-in-progress: false
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install pandas numpy
+      - name: Run backtest
+        run: python backtest.py
+      - name: Save results to repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/summary.csv results/trades.csv results/coverage.csv
+          if ! git diff --cached --quiet; then
+            git commit -m "Update cross-trade backtest results"
+            git push
+          fi
