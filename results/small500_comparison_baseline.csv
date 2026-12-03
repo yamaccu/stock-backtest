@@ -1,0 +1,4 @@
+rule,matched,prior_trades,reproduced_trades,prior_pnl_yen,reproduced_pnl_yen,prior_mean_return_pct,reproduced_mean_return_pct
+A,True,729,729,4474677.28,4474677.28,3.069052,3.069052
+B,True,522,522,3913855.04,3913855.04,3.748903,3.748903
+C,True,261,261,2629958.74,2629958.74,5.038235,5.038235
