@@ -1,0 +1,34 @@
+name: Run B entry extension analysis
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cross-trade-backtest
+  cancel-in-progress: false
+
+jobs:
+  b-entry-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install pandas numpy
+      - name: Analyze MA25 distance and ADX at entry
+        run: python b_entry_extension.py
+      - name: Save results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/b_entry_extension_*.csv
+          if ! git diff --cached --quiet; then
+            git commit -m "Update B entry extension analysis"
+            git push
+          fi
