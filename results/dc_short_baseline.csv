@@ -1,0 +1,3 @@
+scope,matched,old_trades,new_trades,old_pnl_yen,new_pnl_yen
+all_marked,True,1259,1259,-5818164.41,-5818164.41
+closed_only,True,1246,1246,-6194189.08,-6194189.08
