@@ -1,0 +1,38 @@
+name: Run DC short analysis
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cross-trade-backtest
+  cancel-in-progress: false
+
+jobs:
+  dc-short-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install pandas numpy
+      - name: Validate syntax and synthetic tests
+        run: |
+          python -m py_compile dc_short_analysis.py
+          python -c 'from dc_short_analysis import self_test; self_test()'
+      - name: Run DC short analysis
+        run: python dc_short_analysis.py
+      - name: Save results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/dc_short_*.csv
+          if ! git diff --cached --quiet; then
+            git commit -m "Update DC short analysis results"
+            git push
+          fi
