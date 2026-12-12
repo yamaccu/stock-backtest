@@ -1,16 +1,18 @@
-"""Compare frozen B entry rules with DC versus close below MA25 exits."""
+"""Compare frozen B entry rules with DC versus close below MA25 or MA5 exits."""
 from pathlib import Path
 import numpy as np
 import pandas as pd
 from backtest import indicators, NOTIONAL
 from di_sweep import di_spread, simulate_long
-from small500_comparison import START, END, UNIVERSES, COLS, load_codes, describe
+from small500_comparison import START, END, UNIVERSES, COLS, load_codes
 from b_entry_extension import summarize
 
 OUT = Path("results")
 PREFIX = "gc_exit_ma25_comparison"
 
-def simulate_ma25(d, ticker, eligible, signal_ok):
+def simulate_ma(d, ticker, eligible, signal_ok, period):
+    if period not in (5, 25):
+        raise ValueError('Unsupported MA exit period')
     # Keep the original watch/pending/entry logic from di_sweep.simulate_long.
     watch = pending = pos = None
     records = []
@@ -31,8 +33,8 @@ def simulate_ma25(d, ticker, eligible, signal_ok):
                 watch = None
             pending = None
         if pos is not None:
-            # Only changed rule: first completed close strictly below MA25.
-            if cl < r.MA25:
+            # Only changed rule: first completed close strictly below the selected MA.
+            if cl < (r.MA5 if period == 5 else r.MA25):
                 pos["exit_pending"] = True
             continue
         if r.DC:
@@ -73,8 +75,10 @@ def main():
             d = indicators(d)
             prior, adx, spread = d.PriorHigh.to_numpy(), d.ADX.to_numpy(), di_spread(d)
             eligible = d.GC.to_numpy() & (d.Turnover20>=1e8).to_numpy() & np.isfinite(prior) & (prior>0) & np.isfinite(adx) & (spread>=22.5)
-            for rule, sim in [("DC",simulate_long),("MA25",simulate_ma25)]:
-                for x in sim(d,ticker,eligible,spread>=17.5):
+            for rule, rr in [("DC",simulate_long(d,ticker,eligible,spread>=17.5)),
+                             ("MA25",simulate_ma(d,ticker,eligible,spread>=17.5,25)),
+                             ("MA5",simulate_ma(d,ticker,eligible,spread>=17.5,5))]:
+                for x in rr:
                     all_trades.append(dict(universe=group,exit_rule=rule,**x))
             if i%100==0 or i==len(tickers):
                 print(f"{group}: {i}/{len(tickers)}",flush=True)
@@ -97,7 +101,7 @@ def main():
     rows, yearly, pairs, paired_summary = [], [], [], []
     for group in ["TOPIX500","Small500","Combined"]:
         z = t if group=="Combined" else t[t.universe==group]
-        for rule in ["DC","MA25"]:
+        for rule in ["DC","MA25","MA5"]:
             b = z[z.exit_rule==rule]
             rows.append(dict(universe=group,exit_rule=rule,period_start=START,period_end=END,
                              notional_yen=NOTIONAL,**summarize(b)))
@@ -105,27 +109,30 @@ def main():
                 y = b[b.entry_date.str.startswith(year)]
                 yearly.append(dict(universe=group,exit_rule=rule,entry_year=year,**summarize(y)))
         cols = keys+["status","exit_date","return_no_half","holding_sessions","pnl_yen"]
-        p = z[z.exit_rule=="DC"][cols].merge(z[z.exit_rule=="MA25"][cols],on=keys,how="outer",
-                  suffixes=("_dc","_ma25"),indicator=True,validate="one_to_one")
-        p["delta_return_pct"] = 100*(p.return_no_half_ma25-p.return_no_half_dc)
-        p["delta_holding_sessions"] = p.holding_sessions_ma25-p.holding_sessions_dc
-        p["delta_pnl_yen"] = p.pnl_yen_ma25.fillna(0)-p.pnl_yen_dc.fillna(0)
-        q = p[(p.status_dc=="closed") & (p.status_ma25=="closed")]
-        delta = q.delta_return_pct
-        paired_summary.append(dict(universe=group,shared_entries=int((p["_merge"]=="both").sum()),
-            dc_only=int((p["_merge"]=="left_only").sum()),ma25_only=int((p["_merge"]=="right_only").sum()),
-            both_closed=len(q),ma25_better=int((delta>1e-8).sum()),dc_better=int((delta< -1e-8).sum()),
-            equal=int((delta.abs()<=1e-8).sum()),mean_delta_pct=float(delta.mean()),
-            earlier_exit=int((q.delta_holding_sessions<0).sum()),later_exit=int((q.delta_holding_sessions>0).sum()),
-            saved_losses_yen=float(q.loc[(q.return_no_half_dc<0)&(delta>0),"delta_pnl_yen"].sum()),
-            reduced_wins_yen=float(-q.loc[(q.return_no_half_dc>0)&(delta<0),"delta_pnl_yen"].sum())))
-        if group=="Combined":
-            pairs = p
+        for left, right in [("DC","MA25"),("DC","MA5"),("MA25","MA5")]:
+            p = z[z.exit_rule==left][cols].merge(z[z.exit_rule==right][cols],on=keys,how="outer",
+                      suffixes=("_base","_alt"),indicator=True,validate="one_to_one")
+            p["base_rule"], p["alt_rule"] = left, right
+            p["delta_return_pct"] = 100*(p.return_no_half_alt-p.return_no_half_base)
+            p["delta_holding_sessions"] = p.holding_sessions_alt-p.holding_sessions_base
+            p["delta_pnl_yen"] = p.pnl_yen_alt.fillna(0)-p.pnl_yen_base.fillna(0)
+            q = p[(p.status_base=="closed") & (p.status_alt=="closed")]
+            delta = q.delta_return_pct
+            paired_summary.append(dict(universe=group,base_rule=left,alt_rule=right,
+                shared_entries=int((p["_merge"]=="both").sum()),
+                base_only=int((p["_merge"]=="left_only").sum()),alt_only=int((p["_merge"]=="right_only").sum()),
+                both_closed=len(q),alt_better=int((delta>1e-8).sum()),base_better=int((delta< -1e-8).sum()),
+                equal=int((delta.abs()<=1e-8).sum()),mean_delta_pct=float(delta.mean()),
+                earlier_exit=int((q.delta_holding_sessions<0).sum()),later_exit=int((q.delta_holding_sessions>0).sum()),
+                saved_losses_yen=float(q.loc[(q.return_no_half_base<0)&(delta>0),"delta_pnl_yen"].sum()),
+                reduced_wins_yen=float(-q.loc[(q.return_no_half_base>0)&(delta<0),"delta_pnl_yen"].sum())))
+            if group=="Combined":
+                pairs.append(p)
     summary = pd.DataFrame(rows)
     summary.to_csv(OUT/f"{PREFIX}_summary.csv",index=False)
     pd.DataFrame(yearly).to_csv(OUT/f"{PREFIX}_yearly.csv",index=False)
     t.drop(columns=["entry_index","exit_pending"]).sort_values(["entry_date","ticker","exit_rule"]).to_csv(OUT/f"{PREFIX}_trades.csv",index=False)
-    pairs.to_csv(OUT/f"{PREFIX}_paired.csv",index=False)
+    pd.concat(pairs,ignore_index=True).to_csv(OUT/f"{PREFIX}_paired.csv",index=False)
     pd.DataFrame(paired_summary).to_csv(OUT/f"{PREFIX}_paired_summary.csv",index=False)
     print("Frozen baseline verified: 1008 entries, 6153477.73 yen marked P&L")
     print(summary.to_string(index=False))
