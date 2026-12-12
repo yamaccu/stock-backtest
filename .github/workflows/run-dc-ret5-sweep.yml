@@ -1,0 +1,37 @@
+name: Run DC DI and 5-day decline sweep
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cross-trade-backtest
+  cancel-in-progress: false
+
+jobs:
+  dc-ret5:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: pip install pandas numpy
+      - name: Validate syntax and execution rules
+        run: |
+          python -m py_compile dc_ret5_sweep.py
+          python -c 'from dc_ret5_sweep import self_test; self_test()'
+      - name: Run 280-rule DC DI and decline sweep
+        run: python dc_ret5_sweep.py
+      - name: Save results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/dc_ret5_sweep_*.csv
+          if ! git diff --cached --quiet; then
+            git commit -m "Update DC DI and 5-day decline sweep results"
+            git push
+          fi
