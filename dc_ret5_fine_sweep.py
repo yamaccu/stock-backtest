@@ -12,8 +12,8 @@ from dc_ma25_exit_sweep import select_trades, gap_ok, DI as OLD_DI, CAPS as OLD_
 OUT = Path("results")
 PREFIX = "dc_ret5_fine_sweep"
 DI = (20,22.5,25,27.5,30)
-DECLINES = tuple(-n/2 for n in range(6,21))
-CAPS = tuple(n/2 for n in range(4,11))
+DECLINES = tuple(-n//2 if n%2==0 else -n/2 for n in range(6,21))
+CAPS = tuple(n//2 if n%2==0 else n/2 for n in range(4,11))
 TARGET = "5"
 KEYS = ["universe","di_min","gap_cap_pct","target_pct","scope"]
 PARAMS = ["di_min","ret5_max_pct","gap_cap_pct"]
@@ -48,6 +48,7 @@ def self_test():
     assert select(a,25,-3,4).index.tolist()==[2]
     assert len(DI)*len(DECLINES)*len(CAPS)==525
     assert DECLINES[0]==-3 and DECLINES[-1]==-10 and CAPS[0]==2 and CAPS[-1]==5
+    assert label(DECLINES[0])=="-3" and label(CAPS[0])=="2"
     print("Fine-grid tests passed",flush=True)
 
 def add_counts(a,di,threshold,cap):
