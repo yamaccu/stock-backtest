@@ -1,0 +1,4 @@
+universe,matched,prior_trades,new_trades,prior_pnl_yen,new_pnl_yen
+TOPIX500,True,627,627,-535773.37,-535773.37
+Small500,True,650,650,-397939.59,-397939.59
+Combined,True,1277,1277,-933712.97,-933712.97
