@@ -10,8 +10,17 @@ from dc_ma25_exit_sweep import select_trades
 OUT=Path("results")
 PREFIX="dc_ma5_unfiltered"
 
+def rsi14(close):
+    # Same EWM convention as marketdata/fetch_data.py.
+    delta=close.diff()
+    gain=delta.clip(lower=0).ewm(alpha=1/14,adjust=False,min_periods=14).mean()
+    loss=(-delta.clip(upper=0)).ewm(alpha=1/14,adjust=False,min_periods=14).mean()
+    return (100-100/(1+gain/loss)).mask((gain==0)&(loss==0),50.0).mask((gain>0)&(loss==0),100.0).mask((gain==0)&(loss>0),0.0)
+
 def main():
     self_test()
+    for slope,expected in ((1,100),(-1,0),(0,50)):
+        assert rsi14(pd.Series(100+slope*np.arange(30))).iloc[-1]==expected
     groups={g:load_codes(p) for g,p in UNIVERSES.items()}
     if set(groups["TOPIX500"]) & set(groups["Small500"]):
         raise ValueError("Overlapping universes")
@@ -26,6 +35,7 @@ def main():
             if d.empty or not np.isfinite(d[COLS[1:]].to_numpy(float)).all() or (d[["Open","High","Low","Close"]]<=0).any().any() or (d.Volume<0).any():
                 raise ValueError(f"Invalid OHLCV: {ticker}")
             d=indicators(d)
+            d["RSI14"]=rsi14(d.Close)
             # Match prior sweep's warm-up, entry, MA5 exit and overlap rules exactly.
             for r in candidates(d,ticker,5):
                 if r["target_pct"]!="none":
@@ -33,7 +43,7 @@ def main():
                 s=r["dc_index"]
                 row=d.iloc[s]
                 r.update(universe=group,turnover20_yen=row.Turnover20,dc_close=row.Close,
-                         dc_ma5=row.MA5,dc_adx=row.ADX)
+                         dc_ma5=row.MA5,dc_adx=row.ADX,dc_rsi14=row.RSI14)
                 for n in (5,10,20):
                     # From n sessions before DC through the confirmed DC close.
                     r[f"dc_ret{n}_pct"]=100*(row.Close/d.Close.iloc[s-n]-1) if s>=n else np.nan
@@ -67,6 +77,6 @@ def main():
     s.to_csv(OUT/f"{PREFIX}_summary.csv",index=False)
     rank.to_csv(OUT/f"{PREFIX}_top20.csv",index=False)
     print("Prior baseline matched")
-    print(rank[["rank","universe","ticker","dc_date","entry_date","exit_date","entry_price","exit_price","return_pct","pnl_yen","holding_sessions","di_diff_pct","dc_ret5_pct"]].to_string(index=False))
+    print(rank[["rank","universe","ticker","dc_date","entry_date","exit_date","entry_price","exit_price","return_pct","pnl_yen","holding_sessions","di_diff_pct","dc_rsi14","dc_ret5_pct"]].to_string(index=False))
 if __name__=="__main__":
     main()
