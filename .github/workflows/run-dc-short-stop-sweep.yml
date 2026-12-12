@@ -1,0 +1,38 @@
+name: Run DC short stop-loss sweep
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cross-trade-backtest
+  cancel-in-progress: false
+
+jobs:
+  dc-short-stop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install pandas numpy
+      - name: Validate syntax and fill rules
+        run: |
+          python -m py_compile dc_short_stop_sweep.py
+          python -c 'from dc_short_stop_sweep import self_test; self_test()'
+      - name: Run stop-loss sweep
+        run: python dc_short_stop_sweep.py
+      - name: Save results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/dc_short_stop_*.csv
+          if ! git diff --cached --quiet; then
+            git commit -m "Update DC short stop-loss sweep results"
+            git push
+          fi
