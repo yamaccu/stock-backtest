@@ -12,7 +12,7 @@ PREFIX = "dc_long_price_sweep"
 SOURCE = OUT / "dc_long_entry_filters_candidates.csv.gz"
 RSIS = [None, 45, 40, 35, 30, 25]
 LOWERS = [None, 100, 300, 500]
-UPPERS = [None, 1000, 2000, 3000, 3500]
+UPPERS = [None, 1000, 1500, 2000, 2500, 3000, 3500]
 
 def peak_cash(t, size):
     # At entry, buy size shares; at exit, release original acquisition cost.
