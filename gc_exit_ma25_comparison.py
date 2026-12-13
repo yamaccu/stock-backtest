@@ -1,4 +1,4 @@
-"""Compare frozen B entry rules with DC versus close below MA25 or MA5 exits."""
+"""Compare frozen B entry rules with DC and five MA periods, including consecutive MA25 exits."""
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -9,10 +9,17 @@ from b_entry_extension import summarize
 
 OUT = Path("results")
 PREFIX = "gc_exit_ma25_comparison"
+MA_RULES = {"MA5": (5, 1), "MA10": (10, 1), "MA15": (15, 1),
+            "MA20": (20, 1), "MA25": (25, 1), "MA25_2D": (25, 2),
+            "MA25_3D": (25, 3)}
+RULES = ["DC", *MA_RULES]
+# Compare every alternative with DC, plus each non-DC rule against MA25.
+PAIRS = [("DC", rule) for rule in MA_RULES] + [("MA25", rule) for rule in MA_RULES if rule != "MA25"]
 
-def simulate_ma(d, ticker, eligible, signal_ok, period):
-    if period not in (5, 25):
-        raise ValueError('Unsupported MA exit period')
+def simulate_ma(d, ticker, eligible, signal_ok, period, consecutive=1):
+    if (period, consecutive) not in MA_RULES.values():
+        raise ValueError("Unsupported MA exit rule")
+    below_count = 0
     # Keep the original watch/pending/entry logic from di_sweep.simulate_long.
     watch = pending = pos = None
     records = []
@@ -31,10 +38,14 @@ def simulate_ma(d, ticker, eligible, signal_ok, period):
                 pos = dict(gc_date=pending["gc_date"], signal_date=pending["date"],
                            entry_date=r.Date, entry_index=i, entry_price=op, exit_pending=False)
                 watch = None
+                below_count = 0
             pending = None
         if pos is not None:
-            # Only changed rule: first completed close strictly below the selected MA.
-            if cl < (r.MA5 if period == 5 else r.MA25):
+            # Count only completed closes during this position, including entry day.
+            # An equal or above-MA close resets the count to zero.
+            ma = getattr(r, f"MA{period}")
+            below_count = below_count + 1 if cl < ma else 0
+            if below_count >= consecutive:
                 pos["exit_pending"] = True
             continue
         if r.DC:
@@ -58,6 +69,16 @@ def simulate_ma(d, ticker, eligible, signal_ok, period):
         finish(len(d)-1, d.iloc[-1].Close, False)
     return records
 
+def summarize_extended(t):
+    c = t[t.status=="closed"]
+    days = c.holding_sessions.sum()
+    all_days = t.holding_sessions.sum()
+    return dict(**summarize(t),
+                closed_capital_days=int(days),
+                closed_return_per_holding_day_pct=float(100*c.return_no_half.sum()/days) if days else np.nan,
+                marked_capital_days=int(all_days),
+                marked_return_per_holding_day_pct=float(100*t.return_no_half.sum()/all_days) if all_days else np.nan)
+
 def main():
     OUT.mkdir(exist_ok=True)
     codes = {g: load_codes(p) for g,p in UNIVERSES.items()}
@@ -73,11 +94,14 @@ def main():
                 or (d[["Open","High","Low","Close"]]<=0).any().any() or (d.Volume<0).any()):
                 raise ValueError(f"Invalid OHLCV: {ticker}")
             d = indicators(d)
+            for period in (10, 15, 20):
+                d[f"MA{period}"] = d.Close.rolling(period, min_periods=period).mean()
             prior, adx, spread = d.PriorHigh.to_numpy(), d.ADX.to_numpy(), di_spread(d)
             eligible = d.GC.to_numpy() & (d.Turnover20>=1e8).to_numpy() & np.isfinite(prior) & (prior>0) & np.isfinite(adx) & (spread>=22.5)
-            for rule, rr in [("DC",simulate_long(d,ticker,eligible,spread>=17.5)),
-                             ("MA25",simulate_ma(d,ticker,eligible,spread>=17.5,25)),
-                             ("MA5",simulate_ma(d,ticker,eligible,spread>=17.5,5))]:
+            simulations = {"DC": simulate_long(d,ticker,eligible,spread>=17.5)}
+            for rule, (period, consecutive) in MA_RULES.items():
+                simulations[rule] = simulate_ma(d,ticker,eligible,spread>=17.5,period,consecutive)
+            for rule, rr in simulations.items():
                 for x in rr:
                     all_trades.append(dict(universe=group,exit_rule=rule,**x))
             if i%100==0 or i==len(tickers):
@@ -98,18 +122,24 @@ def main():
             or not np.allclose(check.return_no_half_new,check.return_no_half_old,rtol=0,atol=1e-9)
             or abs(a.pnl_yen.sum()-6153477.73)>.02):
         raise ValueError("Frozen B baseline mismatch")
+    # Validate earlier MA exit results as well; the three previously tested rules
+    # must reproduce the same counts and mark-to-market P&L before publication.
+    for rule, closed, pnl in [("MA25", 998, 4829850.523358672), ("MA5", 1006, 630677.1129186057)]:
+        old = t[t.exit_rule==rule]
+        if len(old)!=1008 or (old.status=="closed").sum()!=closed or abs(old.pnl_yen.sum()-pnl)>.02:
+            raise ValueError(f"Historical {rule} baseline mismatch")
     rows, yearly, pairs, paired_summary = [], [], [], []
     for group in ["TOPIX500","Small500","Combined"]:
         z = t if group=="Combined" else t[t.universe==group]
-        for rule in ["DC","MA25","MA5"]:
+        for rule in RULES:
             b = z[z.exit_rule==rule]
             rows.append(dict(universe=group,exit_rule=rule,period_start=START,period_end=END,
-                             notional_yen=NOTIONAL,**summarize(b)))
+                             notional_yen=NOTIONAL,**summarize_extended(b)))
             for year in sorted(z.entry_date.str[:4].unique()):
                 y = b[b.entry_date.str.startswith(year)]
-                yearly.append(dict(universe=group,exit_rule=rule,entry_year=year,**summarize(y)))
+                yearly.append(dict(universe=group,exit_rule=rule,entry_year=year,**summarize_extended(y)))
         cols = keys+["status","exit_date","return_no_half","holding_sessions","pnl_yen"]
-        for left, right in [("DC","MA25"),("DC","MA5"),("MA25","MA5")]:
+        for left, right in PAIRS:
             p = z[z.exit_rule==left][cols].merge(z[z.exit_rule==right][cols],on=keys,how="outer",
                       suffixes=("_base","_alt"),indicator=True,validate="one_to_one")
             p["base_rule"], p["alt_rule"] = left, right
@@ -134,7 +164,7 @@ def main():
     t.drop(columns=["entry_index","exit_pending"]).sort_values(["entry_date","ticker","exit_rule"]).to_csv(OUT/f"{PREFIX}_trades.csv",index=False)
     pd.concat(pairs,ignore_index=True).to_csv(OUT/f"{PREFIX}_paired.csv",index=False)
     pd.DataFrame(paired_summary).to_csv(OUT/f"{PREFIX}_paired_summary.csv",index=False)
-    print("Frozen baseline verified: 1008 entries, 6153477.73 yen marked P&L")
+    print("Frozen DC, MA25 and MA5 baselines verified; eight exit rules tested")
     print(summary.to_string(index=False))
     print(pd.DataFrame(paired_summary).to_string(index=False))
 
