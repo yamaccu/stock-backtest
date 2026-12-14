@@ -1,0 +1,36 @@
+name: Run DC25-75 short RSI sweep
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cross-trade-backtest
+  cancel-in-progress: false
+
+jobs:
+  dc2575-short-rsi-sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: pip install pandas numpy
+      - name: Run DC25-75 short RSI sweep
+        run: |
+          python -m py_compile dc2575_short_rsi_sweep.py
+          python dc2575_short_rsi_sweep.py
+      - name: Save results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/dc2575_short_rsi_sweep_*
+          if ! git diff --cached --quiet; then
+            git commit -m "Update MA25 MA75 short RSI sweep results"
+            git push
+          fi
