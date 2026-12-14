@@ -1,0 +1,36 @@
+name: Run GC short price sweep
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cross-trade-backtest
+  cancel-in-progress: false
+
+jobs:
+  gc-short-price-sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: pip install pandas numpy
+      - name: Run mirrored GC short backtest
+        run: |
+          python -m py_compile gc_short_price_sweep.py
+          python gc_short_price_sweep.py
+      - name: Save results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/gc_short_price_sweep_*
+          if ! git diff --cached --quiet; then
+            git commit -m "Update GC contrarian short RSI and price backtest results"
+            git push
+          fi
