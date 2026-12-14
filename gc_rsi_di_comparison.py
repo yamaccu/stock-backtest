@@ -121,9 +121,12 @@ def combine(a,b):
 
 def exposure(a,mask):
     p = np.cumsum(a["positions"])[:-1]
-    equity = np.cumsum(a["pnl_delta"])[mask]
+    full_equity = np.cumsum(a["pnl_delta"])
+    equity = full_equity[mask]
     if len(equity):
-        peak = np.maximum.accumulate(np.r_[0.0,equity])
+        first = np.flatnonzero(mask)[0]
+        initial = full_equity[first-1] if first else 0.0
+        peak = np.maximum.accumulate(np.r_[initial,equity])
         dd = float(np.max(peak[1:]-equity))
     else: dd=0.0
     return dict(watch_starts=int(a["starts"][mask].sum()),
